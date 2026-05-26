@@ -56,6 +56,8 @@ except ImportError:
     BATCH_ACCOUNT_DELAY_MAX = 300
     BATCH_DELAY = (BATCH_ACCOUNT_DELAY_MIN, BATCH_ACCOUNT_DELAY_MAX)
     NOTE_DELAY = 12.0
+    # [DEPRECATED] 正文提取已关闭，笔记间隔抖动不再使用。保留定义避免引用报错。
     NOTE_DELAY_JITTER = 0.4
+    # [DEPRECATED] 正文提取已关闭（fetch_content=False），此参数不再生效。保留定义避免引用报错。
     MAX_CONTENT_NOTES = 15
     API_BACKFILL_DELAY = 4.0

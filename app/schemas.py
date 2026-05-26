@@ -188,8 +188,6 @@ class InfluencerListItem(BaseModel):
     contact_status: str
     ai_summary: str
     ai_updated_at: datetime | None = None
-    categories: str
-    tags: str
     last_collected_at: datetime | None = None
 
     class Config:

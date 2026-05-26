@@ -172,7 +172,7 @@ class DataCollector:
             extractor = ProfileExtractor(client)
             if "user/profile" in client.page.url:
                 extractor._loaded_user_id = target_id
-            data = extractor.extract_all(target_id, fetch_content=True, max_content_notes=MAX_CONTENT_NOTES, note_delay=note_delay)
+            data = extractor.extract_all(target_id, max_content_notes=MAX_CONTENT_NOTES, note_delay=note_delay)
             return data
         finally:
             client.close()
@@ -272,10 +272,13 @@ class DataCollector:
 
         profile_json = json.dumps(data.get("profile", {}), ensure_ascii=False)
         notes = data.get("notes", [])
-        # 标记未成功加载的笔记为低质量
+        # 根据互动数据标记质量
         for n in notes:
-            if not n.get("note_loaded") and not n.get("data_quality"):
-                n["data_quality"] = "low"
+            if not n.get("data_quality"):
+                if n.get("likes") or n.get("comments_count") or n.get("collections_count"):
+                    n["data_quality"] = "medium"
+                else:
+                    n["data_quality"] = "low"
         notes_json = json.dumps(notes, ensure_ascii=False)
         notes_count = data.get("notes_count", 0)
 
@@ -299,6 +302,8 @@ class DataCollector:
         # 更新每日配额（笔记数以实际访问的详情页数为准，非主页总数）
         account.daily_collect_count = (account.daily_collect_count or 0) + 1
         content_fetched = data.get("content_fetched_count", 0) or 0
+        if content_fetched == 0:
+            content_fetched = data.get("notes_count", 0) or 0
         self._update_note_quota(account, content_fetched)
 
         self.db.commit()

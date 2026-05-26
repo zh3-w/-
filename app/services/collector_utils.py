@@ -231,10 +231,13 @@ def do_manual_collect_standalone(
     # 保存
     profile = data.get("profile", {})
     notes = data.get("notes", [])
-    # 标记未成功加载的笔记为低质量
+    # 根据互动数据标记质量
     for n in notes:
-        if not n.get("note_loaded") and not n.get("data_quality"):
-            n["data_quality"] = "low"
+        if not n.get("data_quality"):
+            if n.get("likes") or n.get("comments_count") or n.get("collections_count"):
+                n["data_quality"] = "medium"
+            else:
+                n["data_quality"] = "low"
     notes_count = data.get("notes_count", 0)
 
     nickname = profile.get("nickname", "") or (

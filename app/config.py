@@ -36,7 +36,9 @@ AUTH_EXPIRE_MINUTES = 30  # 授权链接有效期
 
 # 采集 — 频率控制（风控核心参数）
 NOTE_DELAY = 12.0               # 笔记间基准间隔（秒），含随机抖动后实际 ≈7-17s
+# [DEPRECATED] 正文提取已关闭（fetch_content=False），此参数不再生效。保留定义避免引用报错。
 NOTE_DELAY_JITTER = 0.4         # 笔记间隔抖动比例
+# [DEPRECATED] 正文提取已关闭（fetch_content=False），此参数不再生效。保留定义避免引用报错。
 MAX_CONTENT_NOTES = 15          # 单次采集最多获取正文的笔记数
 BATCH_ACCOUNT_DELAY_MIN = 120   # 账号间最小间隔（秒）= 2 分钟
 BATCH_ACCOUNT_DELAY_MAX = 300   # 账号间最大间隔（秒）= 5 分钟

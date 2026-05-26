@@ -160,7 +160,6 @@ def collect_account(account_id: int, delay: float = NOTE_DELAY, db: Session = De
                 "comments": n.get("comments_count", 0),
                 "collects": n.get("collections_count", 0),
                 "collected_at": n.get("collected_at", ""),
-                "note_loaded": n.get("note_loaded", False),
             }
             for n in sorted(notes, key=lambda x: x.get("likes", 0), reverse=True)[:20]
         ],

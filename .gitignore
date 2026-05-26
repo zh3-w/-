@@ -11,6 +11,9 @@ venv/
 .venv/
 env/
 
+# System Python (误放在项目目录下)
+Python/
+
 # IDE
 .vscode/
 .idea/
