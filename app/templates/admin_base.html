@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}小红书授权分析{% endblock %}</title>
+<script src="https://cdn.tailwindcss.com"></script>
+{% block head_extra %}{% endblock %}
+</head>
+<body class="bg-gray-50 min-h-screen">
+<div class="flex">
+  <!-- 侧边栏 -->
+  <nav class="w-56 bg-white h-screen shadow-sm fixed left-0 top-0 flex flex-col">
+    <div class="p-4 border-b">
+      <h1 class="font-bold text-gray-800"><span class="text-red-500">&#9670;</span> 小红书分析</h1>
+    </div>
+    <div class="flex-1 p-3 space-y-1">
+      <a href="/admin"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'dashboard' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-red-400"></span> 总览
+      </a>
+      <a href="/admin/accounts"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'accounts' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-blue-400"></span> 账号管理
+      </a>
+      <a href="/admin/scraper"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'scraper' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-green-400"></span> 数据采集
+      </a>
+      <a href="/admin/analysis"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'analysis' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-purple-400"></span> 数据分析
+      </a>
+      <a href="/admin/manual-analysis"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'manual_analysis' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-pink-400"></span> 采集分析
+      </a>
+      <a href="/admin/influencers"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'influencers' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-yellow-400"></span> 达人库
+      </a>
+      <a href="/admin/settings"
+        class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm {% if active == 'settings' %}bg-red-50 text-red-600 font-medium{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+        <span class="inline-block w-2 h-2 rounded-full bg-gray-400"></span> 设置
+      </a>
+    </div>
+    <div class="p-3 border-t text-xs text-gray-400">
+      小红书授权分析系统 v1.0
+    </div>
+  </nav>
+
+  <!-- 主内容 -->
+  <main class="ml-56 flex-1 p-6">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>

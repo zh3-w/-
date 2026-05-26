@@ -1,0 +1,392 @@
+{% extends "admin_base.html" %}
+{% block title %}采集数据分析 — 小红书授权分析{% endblock %}
+
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+  <h2 class="text-2xl font-bold text-gray-800">采集数据分析</h2>
+  <p class="text-gray-500 text-sm mt-1">对手动采集的达人笔记进行内容分析</p>
+</div>
+
+<div class="mb-4 flex items-center gap-3 flex-wrap">
+  <select id="account-select" onchange="loadAnalysis()" class="border rounded-lg px-4 py-2 text-sm min-w-[240px]">
+    <option value="">选择采集账号...</option>
+  </select>
+  <button onclick="runAnalysis()" class="bg-purple-500 hover:bg-purple-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition">
+    运行分析
+  </button>
+  <button onclick="runAllAnalysis()" class="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition">
+    分析全部
+  </button>
+</div>
+
+<!-- 分析结果 -->
+<div id="analysis-results" class="hidden space-y-6">
+  <!-- 概览 -->
+  <div class="bg-white rounded-xl shadow-sm p-6" id="section-summary">
+    <h3 class="font-bold text-gray-800 mb-4">账号概览</h3>
+    <div id="summary-content" class="text-sm text-gray-600"></div>
+  </div>
+
+  <!-- 内容关键词 -->
+  <div class="bg-white rounded-xl shadow-sm p-6" id="section-keywords">
+    <h3 class="font-bold text-gray-800 mb-4">内容关键词</h3>
+    <div id="keywords-content"></div>
+  </div>
+
+  <!-- 互动分析 -->
+  <div class="bg-white rounded-xl shadow-sm p-6" id="section-engagement">
+    <h3 class="font-bold text-gray-800 mb-4">互动数据</h3>
+    <div id="engagement-content" class="text-sm text-gray-600"></div>
+  </div>
+
+  <!-- 发布时间分布 -->
+  <div class="bg-white rounded-xl shadow-sm p-6 hidden" id="section-publishing-time">
+    <h3 class="font-bold text-gray-800 mb-4">发布时间分布</h3>
+    <canvas id="chart-publishing-time" class="max-h-64"></canvas>
+    <div id="publishing-time-empty" class="hidden text-center text-gray-400 py-8">暂无发布时间数据</div>
+  </div>
+
+  <!-- 内容方向分布 -->
+  <div class="bg-white rounded-xl shadow-sm p-6 hidden" id="section-content-direction">
+    <h3 class="font-bold text-gray-800 mb-4">内容方向分布</h3>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <canvas id="chart-content-direction" class="max-h-64"></canvas>
+      <div id="content-direction-legend" class="text-sm"></div>
+    </div>
+    <div id="content-direction-empty" class="hidden text-center text-gray-400 py-8">暂无内容方向数据</div>
+  </div>
+
+  <!-- 话题标签 -->
+  <div class="bg-white rounded-xl shadow-sm p-6 hidden" id="section-hashtags">
+    <h3 class="font-bold text-gray-800 mb-4">话题标签</h3>
+    <div id="hashtags-content" class="flex flex-wrap gap-2"></div>
+    <div id="hashtags-empty" class="hidden text-center text-gray-400 py-8">暂无话题标签数据</div>
+  </div>
+</div>
+
+<div id="no-data" class="hidden bg-white rounded-xl shadow-sm p-6 text-center text-gray-400">
+  选择采集账号后查看分析结果
+</div>
+
+<script>
+var currentManualId = null;
+var chartInstances = {};
+
+function destroyChart(id) {
+  if (chartInstances[id]) {
+    chartInstances[id].destroy();
+    chartInstances[id] = null;
+  }
+}
+
+function destroyAllCharts() {
+  for (var key in chartInstances) {
+    if (chartInstances[key]) {
+      chartInstances[key].destroy();
+      chartInstances[key] = null;
+    }
+  }
+}
+
+function loadManualCollections() {
+  fetch("/api/analysis/manual-list")
+    .then(function(r) { return r.json(); })
+    .then(function(list) {
+      var sel = document.getElementById("account-select");
+      sel.innerHTML = '<option value="">选择采集账号...</option>' +
+        list.map(function(r) {
+          var label = (r.target_nickname || "未知") + " (" + r.target_xhs_id + ")";
+          if (!r.has_analysis) label += " [未分析]";
+          return '<option value="' + r.id + '">' + label + '</option>';
+        }).join("");
+    });
+}
+
+function loadAnalysis() {
+  var sel = document.getElementById("account-select");
+  var id = sel.value;
+  if (!id) {
+    document.getElementById("analysis-results").classList.add("hidden");
+    document.getElementById("no-data").classList.remove("hidden");
+    destroyAllCharts();
+    return;
+  }
+
+  currentManualId = id;
+  document.getElementById("no-data").classList.add("hidden");
+  document.getElementById("analysis-results").classList.remove("hidden");
+
+  // Reset sections
+  document.getElementById("summary-content").innerHTML = "暂无数据";
+  document.getElementById("keywords-content").innerHTML = "暂无数据";
+  document.getElementById("engagement-content").innerHTML = "暂无数据";
+  document.getElementById("section-publishing-time").classList.add("hidden");
+  document.getElementById("section-content-direction").classList.add("hidden");
+  document.getElementById("section-hashtags").classList.add("hidden");
+
+  destroyAllCharts();
+
+  fetch("/api/analysis/manual/" + id + "/results")
+    .then(function(r) { return r.json(); })
+    .then(function(results) {
+      renderResults(results);
+    });
+}
+
+function runAnalysis() {
+  if (!currentManualId) return;
+  fetch("/api/analysis/manual/" + currentManualId, { method: "POST" })
+    .then(function(r) { return r.json(); })
+    .then(function() { loadAnalysis(); });
+}
+
+function runAllAnalysis() {
+  if (!confirm("确定分析所有采集账号？这可能需要一些时间。")) return;
+  fetch("/api/analysis/manual/all", { method: "POST" })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      alert("分析完成，共 " + d.result_count + " 条结果");
+      loadManualCollections();
+      if (currentManualId) loadAnalysis();
+    });
+}
+
+function renderResults(results) {
+  for (var ri = 0; ri < results.length; ri++) {
+    var r = results[ri];
+    var data = JSON.parse(r.data);
+
+    // ── 账号概览 ──
+    if (r.result_type === "summary" && data.profile_summary) {
+      var p = data.profile_summary;
+      document.getElementById("summary-content").innerHTML =
+        '<div class="grid grid-cols-2 md:grid-cols-4 gap-4">' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">昵称</span><br><strong class="text-gray-800">' + (p.nickname || "-") + '</strong></div>' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">小红书号</span><br><strong class="text-gray-800">' + (p.xhs_id || "-") + '</strong></div>' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">IP属地</span><br><strong class="text-gray-800">' + (p.ip_location || "-") + '</strong></div>' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">粉丝</span><br><strong class="text-red-500">' + (p.followers || 0).toLocaleString() + '</strong></div>' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">关注</span><br><strong class="text-gray-800">' + (p.following || 0).toLocaleString() + '</strong></div>' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">获赞与收藏</span><br><strong class="text-purple-500">' + (p.likes_received || 0).toLocaleString() + '</strong></div>' +
+          '<div class="bg-gray-50 rounded-lg p-3"><span class="text-gray-400 text-xs">笔记数</span><br><strong class="text-blue-500">' + (data.notes_summary ? (data.notes_summary.total_notes || 0) : 0) + '</strong></div>' +
+        '</div>' +
+        (p.bio ? '<p class="mt-3 text-gray-500 text-sm bg-yellow-50 rounded-lg p-2">简介: ' + p.bio + '</p>' : "");
+    }
+
+    // ── 内容关键词 + 内容方向分布图 ──
+    if (r.result_type === "content_keywords" && data.keywords) {
+      document.getElementById("keywords-content").innerHTML =
+        data.keywords.map(function(k) {
+          return '<span class="inline-block bg-gray-100 rounded-full px-3 py-1 text-sm mr-2 mb-2">' + k.word + ' <span class="text-gray-400">×' + k.count + '</span></span>';
+        }).join("");
+
+      if (data.locations && data.locations.length > 0) {
+        var locHtml = '<div class="mt-4"><p class="text-sm font-medium text-gray-500 mb-1">提及地区</p>';
+        data.locations.forEach(function(l) {
+          locHtml += '<span class="inline-block bg-blue-50 text-blue-700 rounded-full px-3 py-1 text-sm mr-2 mb-2">' + l.location + ' <span class="text-blue-400">' + l.count + '</span></span>';
+        });
+        locHtml += '</div>';
+        document.getElementById("keywords-content").innerHTML += locHtml;
+      }
+
+      if (data.categories && data.categories.length > 0) {
+        document.getElementById("section-content-direction").classList.remove("hidden");
+        document.querySelector("#section-content-direction h3").textContent = "探店品类分布";
+        renderCategoryChart(data.categories);
+      }
+    }
+
+    // ── 互动数据 ──
+    if (r.result_type === "engagement" && data.avg_likes !== undefined) {
+      var cards = [
+        { label: "平均点赞", value: data.avg_likes, color: "blue" },
+        { label: "最高点赞", value: data.max_likes, color: "green" },
+        { label: "最低点赞", value: data.min_likes ?? 0, color: "yellow" },
+        { label: "总点赞", value: (data.total_likes || 0).toLocaleString(), color: "purple" },
+        { label: "互动率", value: data.engagement_rate + "%", color: data.engagement_rate > 1 ? "green" : "yellow" }
+      ];
+
+      var bgMap = { blue: "bg-blue-50", green: "bg-green-50", yellow: "bg-yellow-50", purple: "bg-purple-50" };
+      var textMap = { blue: "text-blue-600", green: "text-green-600", yellow: "text-yellow-600", purple: "text-purple-600" };
+
+      var html = '<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">';
+      for (var ci = 0; ci < cards.length; ci++) {
+        var c = cards[ci];
+        html += '<div class="' + bgMap[c.color] + ' rounded-lg p-4">' +
+          '<p class="text-gray-500 text-xs">' + c.label + '</p>' +
+          '<p class="' + textMap[c.color] + ' text-xl font-bold mt-1">' + c.value + '</p></div>';
+      }
+      html += '</div>';
+
+      if (data.top_notes && data.top_notes.length > 0) {
+        html += '<p class="text-gray-500 text-sm mb-2">热门笔记 TOP 5</p>' +
+          '<table class="w-full text-sm"><thead><tr class="border-b text-left text-gray-400">' +
+          '<th class="pb-2 pr-2">#</th><th class="pb-2 pr-4">标题</th><th class="pb-2 pr-2">❤️ 点赞</th><th class="pb-2">评论</th></tr></thead><tbody>';
+        for (var ni = 0; ni < data.top_notes.length; ni++) {
+          var n = data.top_notes[ni];
+          html += '<tr class="border-b border-gray-50 hover:bg-gray-50 odd:bg-white even:bg-gray-50/50">' +
+            '<td class="py-2 pr-2 text-gray-400">' + (ni + 1) + '</td>' +
+            '<td class="py-2 pr-4 max-w-xs truncate text-gray-700">' + (n.title || "无标题") + '</td>' +
+            '<td class="py-2 pr-2 text-red-500 font-medium">' + (n.likes || 0) + '</td>' +
+            '<td class="py-2 text-gray-500">' + (n.comments || 0) + '</td></tr>';
+        }
+        html += '</tbody></table>';
+      }
+
+      document.getElementById("engagement-content").innerHTML = html;
+    }
+
+    // ── 发布时间分布图 ──
+    if (r.result_type === "publishing_time" && data.hourly) {
+      document.getElementById("section-publishing-time").classList.remove("hidden");
+      renderPublishingTimeChart(data.hourly);
+    }
+
+    // ── 话题标签云 ──
+    if (r.result_type === "hashtags" && data.top_hashtags && data.top_hashtags.length > 0) {
+      document.getElementById("section-hashtags").classList.remove("hidden");
+      renderHashtagCloud(data.top_hashtags);
+    }
+  }
+}
+
+// ── 发布时间分布条形图 ──
+function renderPublishingTimeChart(hourly) {
+  var labels = [];
+  var values = [];
+  for (var h = 0; h < 24; h++) {
+    labels.push(h + ":00");
+    values.push(hourly[h] || 0);
+  }
+
+  var hasData = values.some(function(v) { return v > 0; });
+
+  if (!hasData) {
+    document.getElementById("chart-publishing-time").classList.add("hidden");
+    document.getElementById("publishing-time-empty").classList.remove("hidden");
+    return;
+  }
+
+  document.getElementById("chart-publishing-time").classList.remove("hidden");
+  document.getElementById("publishing-time-empty").classList.add("hidden");
+
+  destroyChart("publishingTime");
+
+  var ctx = document.getElementById("chart-publishing-time").getContext("2d");
+  chartInstances.publishingTime = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: labels,
+      datasets: [{
+        label: "发帖数",
+        data: values,
+        backgroundColor: "rgba(168, 85, 247, 0.5)",
+        borderColor: "rgba(168, 85, 247, 0.8)",
+        borderWidth: 1,
+        borderRadius: 3
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      scales: {
+        y: { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } },
+        x: { title: { display: true, text: "小时" } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: function(items) { return items[0].label + " 发布"; },
+            label: function(item) { return item.raw + " 篇笔记"; }
+          }
+        }
+      }
+    }
+  });
+}
+
+// ── 内容方向分布横向条形图 ──
+function renderCategoryChart(categories) {
+  var catLabels = categories.map(function(c) { return c.category; });
+  var catValues = categories.map(function(c) { return c.count; });
+
+  destroyChart("contentDirection");
+
+  var ctx = document.getElementById("chart-content-direction").getContext("2d");
+  chartInstances.contentDirection = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: catLabels,
+      datasets: [{
+        label: "笔记数",
+        data: catValues,
+        backgroundColor: "rgba(168, 85, 247, 0.5)",
+        borderColor: "rgba(168, 85, 247, 0.8)",
+        borderWidth: 1,
+        borderRadius: 3
+      }]
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: true,
+      scales: {
+        x: { beginAtZero: true, ticks: { precision: 0 } },
+        y: { ticks: { font: { size: 12 } } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: function(item) {
+              var total = catValues.reduce(function(a, b) { return a + b; }, 0);
+              var pct = total > 0 ? Math.round(item.raw / total * 100) : 0;
+              return item.raw + " 篇 (" + pct + "%)";
+            }
+          }
+        }
+      }
+    }
+  });
+
+  // Build numeric legend below chart
+  var total = catValues.reduce(function(a, b) { return a + b; }, 0);
+  var legendHtml = '<div class="space-y-1">';
+  for (var i = 0; i < categories.length; i++) {
+    var pct = total > 0 ? Math.round(catValues[i] / total * 100) : 0;
+    legendHtml += '<div class="flex items-center justify-between text-sm py-1 border-b border-gray-50 last:border-0">' +
+      '<span class="text-gray-600">' + categories[i].category + '</span>' +
+      '<span class="text-gray-400">' + catValues[i] + ' 篇 (' + pct + '%)</span>' +
+      '</div>';
+  }
+  legendHtml += '</div>';
+  document.getElementById("content-direction-legend").innerHTML = legendHtml;
+}
+
+// ── 话题标签云 ──
+function renderHashtagCloud(tags) {
+  var maxCount = 1;
+  for (var i = 0; i < tags.length; i++) {
+    if (tags[i].count > maxCount) maxCount = tags[i].count;
+  }
+
+  var html = '';
+  for (var i = 0; i < tags.length; i++) {
+    var tag = tags[i];
+    var size = 13 + Math.round(tag.count / maxCount * 18);
+    var opacity = 0.55 + (tag.count / maxCount) * 0.45;
+    html += '<span class="inline-block bg-purple-50 text-purple-700 rounded-full px-3 py-1 hover:bg-purple-100 transition cursor-default" ' +
+      'style="font-size:' + size + 'px; opacity:' + opacity + '">' +
+      '#' + tag.tag + ' <span class="text-purple-400 text-xs font-medium">' + tag.count + '</span>' +
+      '</span>';
+  }
+  document.getElementById("hashtags-content").innerHTML = html;
+}
+
+loadManualCollections();
+</script>
+{% endblock %}

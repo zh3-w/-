@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual env
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Project — 敏感数据
+*.db
+*.sqlite3
+*.sqlite
+
+# Project — 运行时文件
+states/
+output/
+*.log
+
+# Project — 登录态（含 cookie）
+*_state.json
+
+# Playwright
+.ms-playwright/
+
+# Claude / DeepSeek 本地
+.claude/
+.deepseek/
+
+# pytest
+.pytest_cache/
+htmlcov/
+.coverage
+
+# 临时文件
+~$*
+*.tmp

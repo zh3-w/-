@@ -1,0 +1,285 @@
+{% extends "admin_base.html" %}
+{% block title %}总览 — 小红书授权分析{% endblock %}
+
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="mb-6">
+  <h2 class="text-2xl font-bold text-gray-800">总览</h2>
+  <p class="text-gray-500 text-sm mt-1">系统概览与快速操作</p>
+</div>
+
+<!-- 统计卡片 -->
+<div class="grid grid-cols-1 md:grid-cols-6 gap-4 mb-8">
+  <div class="bg-white rounded-xl shadow-sm p-5">
+    <p class="text-gray-500 text-sm">总账号数</p>
+    <p class="text-3xl font-bold text-gray-800 mt-1" id="stat-total">-</p>
+  </div>
+  <div class="bg-white rounded-xl shadow-sm p-5">
+    <p class="text-gray-500 text-sm">活跃账号</p>
+    <p class="text-3xl font-bold text-green-600 mt-1" id="stat-active">-</p>
+  </div>
+  <div class="bg-white rounded-xl shadow-sm p-5">
+    <p class="text-gray-500 text-sm">被动采集</p>
+    <p class="text-3xl font-bold text-blue-600 mt-1" id="stat-collections">-</p>
+  </div>
+  <div class="bg-white rounded-xl shadow-sm p-5">
+    <p class="text-gray-500 text-sm">主动采集</p>
+    <p class="text-3xl font-bold text-indigo-600 mt-1" id="stat-manual">-</p>
+  </div>
+  <div class="bg-white rounded-xl shadow-sm p-5">
+    <p class="text-gray-500 text-sm">被动笔记</p>
+    <p class="text-3xl font-bold text-purple-600 mt-1" id="stat-notes">-</p>
+  </div>
+  <div class="bg-white rounded-xl shadow-sm p-5">
+    <p class="text-gray-500 text-sm">主动笔记</p>
+    <p class="text-3xl font-bold text-orange-600 mt-1" id="stat-manual-notes">-</p>
+  </div>
+</div>
+
+<!-- 图表区域 -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+  <div class="bg-white rounded-xl shadow-sm p-6">
+    <h3 class="font-bold text-gray-800 mb-4">账号笔记数分布</h3>
+    <canvas id="chart-account-notes" class="max-h-72"></canvas>
+    <div id="chart-account-notes-empty" class="hidden text-center text-gray-400 py-12">暂无账号数据</div>
+  </div>
+  <div class="bg-white rounded-xl shadow-sm p-6">
+    <h3 class="font-bold text-gray-800 mb-4">采集数据概览</h3>
+    <canvas id="chart-collection-overview" class="max-h-72"></canvas>
+    <div id="chart-collection-empty" class="hidden text-center text-gray-400 py-12">暂无采集数据</div>
+  </div>
+</div>
+
+<!-- 快捷操作 -->
+<div class="bg-white rounded-xl shadow-sm p-6 mb-8">
+  <h3 class="font-bold text-gray-800 mb-4">快捷操作</h3>
+  <div class="flex gap-3">
+    <button onclick="collectAll()" class="bg-blue-500 hover:bg-blue-600 text-white px-5 py-2 rounded-lg text-sm font-medium transition">
+      采集所有账号
+    </button>
+    <button onclick="analyzeAll()" class="bg-purple-500 hover:bg-purple-600 text-white px-5 py-2 rounded-lg text-sm font-medium transition">
+      分析所有数据
+    </button>
+  </div>
+  <div id="action-msg" class="mt-3 text-sm text-gray-500 hidden"></div>
+</div>
+
+<!-- 最近账号 -->
+<div class="bg-white rounded-xl shadow-sm p-6">
+  <h3 class="font-bold text-gray-800 mb-4">最近授权账号</h3>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-left text-gray-500 border-b">
+          <th class="pb-2 pr-4">昵称</th>
+          <th class="pb-2 pr-4">小红书号</th>
+          <th class="pb-2 pr-4">状态</th>
+          <th class="pb-2 pr-4">粉丝</th>
+          <th class="pb-2 pr-4">笔记数</th>
+          <th class="pb-2">授权时间</th>
+        </tr>
+      </thead>
+      <tbody id="account-table-body">
+        <tr><td colspan="6" class="py-4 text-center text-gray-400">加载中...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+var chartInstances = {};
+
+function destroyChart(id) {
+  if (chartInstances[id]) {
+    chartInstances[id].destroy();
+    chartInstances[id] = null;
+  }
+}
+
+function loadSummary() {
+  fetch("/api/analysis/summary")
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      document.getElementById("stat-total").textContent = d.total_accounts;
+      document.getElementById("stat-active").textContent = d.active_accounts;
+      document.getElementById("stat-collections").textContent = d.total_collections;
+      document.getElementById("stat-notes").textContent = d.total_notes;
+      document.getElementById("stat-manual").textContent = d.manual_collections || 0;
+      document.getElementById("stat-manual-notes").textContent = d.manual_notes || 0;
+
+      // 加载采集概览图
+      renderCollectionChart(d);
+    });
+}
+
+function loadAccounts() {
+  fetch("/api/accounts")
+    .then(function(r) { return r.json(); })
+    .then(function(list) {
+      var tbody = document.getElementById("account-table-body");
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="py-4 text-center text-gray-400">暂无账号</td></tr>';
+        document.getElementById("chart-account-notes-empty").classList.remove("hidden");
+        return;
+      }
+      tbody.innerHTML = list.map(function(a) {
+        var statusMap = {pending: "待授权", active: "✅ 活跃", expired: "❌ 过期"};
+        return '<tr class="border-b border-gray-100 hover:bg-gray-50 odd:bg-white even:bg-gray-50/50">' +
+          '<td class="py-2 pr-4">' + (a.nickname || "-") + '</td>' +
+          '<td class="py-2 pr-4 text-gray-500">' + (a.xhs_id || "-") + '</td>' +
+          '<td class="py-2 pr-4">' + (statusMap[a.status] || a.status) + '</td>' +
+          '<td class="py-2 pr-4">' + (a.followers || 0) + '</td>' +
+          '<td class="py-2 pr-4">' + (a.notes_count || 0) + '</td>' +
+          '<td class="py-2 text-gray-400 text-xs">' + new Date(a.created_at).toLocaleString() + '</td>' +
+        '</tr>';
+      }).join("");
+
+      // 加载账号笔记数图
+      renderAccountChart(list);
+    });
+}
+
+// ── 账号笔记数分布条形图 ──
+function renderAccountChart(accounts) {
+  var names = accounts.map(function(a) { return a.nickname || a.xhs_id || "未知"; });
+  var notesCounts = accounts.map(function(a) { return a.notes_count || 0; });
+  var followersCounts = accounts.map(function(a) { return a.followers || 0; });
+
+  var hasData = notesCounts.some(function(v) { return v > 0; }) || followersCounts.some(function(v) { return v > 0; });
+  if (!hasData) {
+    document.getElementById("chart-account-notes").classList.add("hidden");
+    document.getElementById("chart-account-notes-empty").classList.remove("hidden");
+    return;
+  }
+
+  document.getElementById("chart-account-notes").classList.remove("hidden");
+  document.getElementById("chart-account-notes-empty").classList.add("hidden");
+
+  destroyChart("accountNotes");
+
+  var ctx = document.getElementById("chart-account-notes").getContext("2d");
+  chartInstances.accountNotes = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: names,
+      datasets: [
+        {
+          label: "笔记数",
+          data: notesCounts,
+          backgroundColor: "rgba(168, 85, 247, 0.5)",
+          borderColor: "rgba(168, 85, 247, 0.8)",
+          borderWidth: 1,
+          borderRadius: 3
+        },
+        {
+          label: "粉丝数",
+          data: followersCounts,
+          backgroundColor: "rgba(59, 130, 246, 0.5)",
+          borderColor: "rgba(59, 130, 246, 0.8)",
+          borderWidth: 1,
+          borderRadius: 3
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      scales: {
+        y: { beginAtZero: true, ticks: { precision: 0 } }
+      },
+      plugins: {
+        legend: { position: "top" }
+      }
+    }
+  });
+}
+
+// ── 采集数据概览图 ──
+function renderCollectionChart(summary) {
+  var labels = ["被动采集", "主动采集", "被动笔记", "主动笔记"];
+  var values = [
+    summary.total_collections || 0,
+    summary.manual_collections || 0,
+    summary.total_notes || 0,
+    summary.manual_notes || 0
+  ];
+  var colors = [
+    "rgba(59, 130, 246, 0.5)",
+    "rgba(99, 102, 241, 0.5)",
+    "rgba(168, 85, 247, 0.5)",
+    "rgba(245, 158, 11, 0.5)"
+  ];
+  var borderColors = [
+    "rgba(59, 130, 246, 0.8)",
+    "rgba(99, 102, 241, 0.8)",
+    "rgba(168, 85, 247, 0.8)",
+    "rgba(245, 158, 11, 0.8)"
+  ];
+
+  var hasData = values.some(function(v) { return v > 0; });
+  if (!hasData) {
+    document.getElementById("chart-collection-overview").classList.add("hidden");
+    document.getElementById("chart-collection-empty").classList.remove("hidden");
+    return;
+  }
+
+  document.getElementById("chart-collection-overview").classList.remove("hidden");
+  document.getElementById("chart-collection-empty").classList.add("hidden");
+
+  destroyChart("collectionOverview");
+
+  var ctx = document.getElementById("chart-collection-overview").getContext("2d");
+  chartInstances.collectionOverview = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: labels,
+      datasets: [{
+        label: "数量",
+        data: values,
+        backgroundColor: colors,
+        borderColor: borderColors,
+        borderWidth: 1,
+        borderRadius: 3
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      scales: {
+        y: { beginAtZero: true, ticks: { precision: 0 } }
+      },
+      plugins: {
+        legend: { display: false }
+      }
+    }
+  });
+}
+
+function showAction(msg) {
+  var el = document.getElementById("action-msg");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  setTimeout(function() { el.classList.add("hidden"); }, 5000);
+}
+
+function collectAll() {
+  showAction("正在采集所有活跃账号...");
+  fetch("/api/collect/all", { method: "POST" })
+    .then(function(r) { return r.json(); })
+    .then(function(d) { showAction(d.message); loadSummary(); loadAccounts(); });
+}
+
+function analyzeAll() {
+  showAction("正在分析所有数据...");
+  fetch("/api/analysis/all", { method: "POST" })
+    .then(function(r) { return r.json(); })
+    .then(function(d) { showAction(d.message); });
+}
+
+loadSummary();
+loadAccounts();
+</script>
+{% endblock %}

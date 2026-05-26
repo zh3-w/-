@@ -1,0 +1,320 @@
+{% extends "admin_base.html" %}
+{% block title %}账号管理 — 小红书授权分析{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex items-center justify-between">
+  <div>
+    <h2 class="text-2xl font-bold text-gray-800">账号管理</h2>
+    <p class="text-gray-500 text-sm mt-1">管理达人授权链接和账号</p>
+  </div>
+  <div class="flex gap-2">
+    <button onclick="startRecollect()" class="bg-orange-500 hover:bg-orange-600 text-white px-5 py-2 rounded-lg text-sm font-medium transition">
+      🔄 重新采集所有
+    </button>
+    <button onclick="createLink()" class="bg-red-500 hover:bg-red-600 text-white px-5 py-2 rounded-lg text-sm font-medium transition">
+      + 创建授权链接
+    </button>
+  </div>
+</div>
+
+<!-- 授权链接展示 -->
+<div id="link-result" class="hidden bg-green-50 border border-green-200 rounded-xl p-4 mb-6">
+  <p class="text-sm font-medium text-green-800">✅ 授权链接已创建</p>
+  <p class="text-sm text-green-700 mt-1 break-all" id="link-url"></p>
+  <button onclick="copyLink()" class="mt-2 text-xs bg-green-600 text-white px-3 py-1 rounded">复制链接</button>
+</div>
+
+<!-- 采集进度条 -->
+<div id="collect-status" class="hidden mb-4 bg-white rounded-xl shadow-sm p-4">
+  <div class="flex items-center justify-between mb-2">
+    <div id="collect-message" class="text-sm font-medium text-gray-700"></div>
+    <span id="collect-percent" class="text-xs text-gray-400">0%</span>
+  </div>
+  <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+    <div id="collect-progress-bar" class="h-full bg-gradient-to-r from-red-400 to-red-600 rounded-full transition-all duration-500 ease-out" style="width:0%"></div>
+  </div>
+</div>
+
+<!-- 重新采集进度条 -->
+<div id="recollect-status" class="hidden mb-4 bg-white rounded-xl shadow-sm p-4">
+  <div class="flex items-center justify-between mb-2">
+    <div class="flex items-center gap-3">
+      <span class="text-sm font-medium text-gray-700">🔄 全量重新采集</span>
+      <span id="recollect-account-name" class="text-xs text-gray-400"></span>
+    </div>
+    <div class="flex items-center gap-3">
+      <span id="recollect-count" class="text-xs text-gray-400">0/0</span>
+      <span id="recollect-percent" class="text-xs text-gray-400">0%</span>
+    </div>
+  </div>
+  <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+    <div id="recollect-progress-bar" class="h-full bg-gradient-to-r from-orange-400 to-orange-600 rounded-full transition-all duration-500 ease-out" style="width:0%"></div>
+  </div>
+  <div class="flex items-center justify-between mt-2">
+    <div class="flex gap-4 text-xs text-gray-400">
+      <span>成功: <span id="recollect-success" class="text-green-600 font-medium">0</span></span>
+      <span>失败: <span id="recollect-fail" class="text-red-600 font-medium">0</span></span>
+    </div>
+    <button id="recollect-cancel-btn" onclick="cancelRecollect()" class="hidden text-xs text-red-500 hover:text-red-700">取消</button>
+  </div>
+</div>
+
+<!-- 控制栏 -->
+<div class="bg-white rounded-xl shadow-sm p-4 mb-4 flex items-center justify-between">
+  <span class="text-gray-700 font-bold text-sm">账号列表</span>
+  <div class="flex items-center gap-2 text-sm">
+    <label for="account-collect-delay" class="text-gray-500">采集间隔</label>
+    <select id="account-collect-delay" class="border border-gray-300 rounded px-2 py-1 text-xs">
+      <option value="2">2 秒</option>
+      <option value="5">5 秒</option>
+      <option value="8" selected>8 秒</option>
+      <option value="12">12 秒</option>
+      <option value="15">15 秒</option>
+      <option value="30">30 秒</option>
+      <option value="60">60 秒</option>
+    </select>
+  </div>
+</div>
+
+<!-- 账号列表 -->
+<div class="bg-white rounded-xl shadow-sm">
+  <table class="w-full text-sm">
+    <thead>
+      <tr class="text-left text-gray-500 border-b">
+        <th class="p-4">昵称</th>
+        <th class="p-4">小红书号</th>
+        <th class="p-4">状态</th>
+        <th class="p-4">登录态</th>
+        <th class="p-4">粉丝</th>
+        <th class="p-4">笔记数</th>
+        <th class="p-4">最近采集</th>
+        <th class="p-4">操作</th>
+      </tr>
+    </thead>
+    <tbody id="account-list">
+
+    </tbody>
+  </table>
+</div>
+
+<script>
+function loadAccounts() {
+  fetch("/api/accounts")
+    .then(r => r.json())
+    .then(list => {
+      const tbody = document.getElementById("account-list");
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-6 text-center text-gray-400">暂无账号，点击右上角创建授权链接</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(a => {
+        const statusMap = {pending: '<span class="text-yellow-600">待授权</span>', active: '<span class="text-green-600">✅ 活跃</span>', expired: '<span class="text-red-600">❌ 过期</span>'};
+        const lastCol = a.last_collected_at ? new Date(a.last_collected_at).toLocaleString() : "-";
+        return `<tr class="border-b border-gray-100">
+          <td class="p-4 font-medium">${a.nickname || "-"}</td>
+          <td class="p-4 text-gray-500">${a.xhs_id || "-"}</td>
+          <td class="p-4">${statusMap[a.status] || a.status}</td>
+          <td class="p-4"><span id="login-status-${a.id}">⏳</span></td>
+          <td class="p-4">${a.followers || 0}</td>
+          <td class="p-4">${a.notes_count || 0}</td>
+          <td class="p-4 text-gray-400 text-xs">${lastCol}</td>
+          <td class="p-4">
+            <button id="collect-btn-${a.id}" onclick="collectOne(${a.id}, '${(a.nickname || a.xhs_id || "").replace(/'/g, "\\'")}')" class="text-blue-600 hover:text-blue-800 text-xs mr-2">采集</button>
+            <button id="refresh-login-${a.id}" onclick="checkLoginStatus(${a.id}, true)" class="text-gray-500 hover:text-gray-700 text-xs mr-2" title="刷新登录态">🔄</button>
+            <a href="/admin/analysis?id=${a.id}" class="text-purple-600 hover:text-purple-800 text-xs mr-2">分析</a>
+            <button onclick="deleteAccount(${a.id})" class="text-red-600 hover:text-red-800 text-xs">删除</button>
+          </td>
+        </tr>`;
+      }).join("");
+      // 页面加载后自动检测每个账号的登录态
+      list.forEach(a => checkLoginStatus(a.id, false));
+    });
+}
+
+function createLink() {
+  fetch("/api/accounts", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({}) })
+    .then(r => r.json())
+    .then(d => {
+      const url = window.location.origin + "/auth/" + d.token;
+      document.getElementById("link-url").textContent = url;
+      document.getElementById("link-result").classList.remove("hidden");
+    });
+}
+
+function copyLink() {
+  const text = document.getElementById("link-url").textContent;
+  navigator.clipboard.writeText(text).then(() => alert("已复制"));
+}
+
+function collectOne(id, nickname) {
+  var statusEl = document.getElementById("collect-status");
+  var msgEl = document.getElementById("collect-message");
+  var barEl = document.getElementById("collect-progress-bar");
+  var pctEl = document.getElementById("collect-percent");
+
+  statusEl.classList.remove("hidden");
+  msgEl.textContent = "正在采集「" + (nickname || "账号" + id) + "」的数据...";
+  msgEl.className = "text-sm font-medium text-gray-700";
+  barEl.style.width = "60%";
+  pctEl.textContent = "60%";
+
+  // 禁用采集按钮
+  var btn = document.getElementById("collect-btn-" + id);
+  if (btn) { btn.disabled = true; btn.style.opacity = "0.5"; btn.textContent = "采集中..."; }
+
+  var delay = document.getElementById("account-collect-delay").value;
+  fetch("/api/collect/" + id + "?delay=" + delay, { method: "POST" })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      barEl.style.width = "100%";
+      pctEl.textContent = "100%";
+      if (res.ok && res.data.profile_summary) {
+        msgEl.textContent = "✅ " + (res.data.message || "采集完成");
+        msgEl.className = "text-sm font-medium text-green-600";
+      } else {
+        var errMsg = res.data && res.data.detail ? res.data.detail : (res.data && res.data.message ? res.data.message : "采集失败");
+        msgEl.textContent = "❌ " + errMsg;
+        msgEl.className = "text-sm font-medium text-red-600";
+      }
+      setTimeout(function() {
+        statusEl.classList.add("hidden");
+        barEl.style.width = "0%";
+        pctEl.textContent = "0%";
+        loadAccounts();
+      }, 2000);
+    })
+    .catch(function(e) {
+      barEl.style.width = "100%";
+      pctEl.textContent = "失败";
+      msgEl.textContent = "❌ 请求失败: " + e.message;
+      msgEl.className = "text-sm font-medium text-red-600";
+      setTimeout(function() {
+        statusEl.classList.add("hidden");
+        barEl.style.width = "0%";
+        pctEl.textContent = "0%";
+        loadAccounts();
+      }, 2500);
+    });
+}
+
+function deleteAccount(id) {
+  if (!confirm("确定删除该账号？")) return;
+  fetch(`/api/accounts/${id}`, { method: "DELETE" })
+    .then(() => loadAccounts());
+}
+
+function checkLoginStatus(id, showLoading) {
+  var el = document.getElementById("login-status-" + id);
+  if (!el) return;
+  if (showLoading) el.innerHTML = '<span class="text-gray-400">⏳</span>';
+  fetch("/api/accounts/" + id + "/check-login")
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      el.innerHTML = d.logged_in
+        ? '<span class="text-green-600" title="登录态有效">✅</span>'
+        : '<span class="text-red-600" title="登录态过期">❌</span>';
+    })
+    .catch(function() {
+      el.innerHTML = '<span class="text-gray-400" title="检测失败">⚠️</span>';
+    });
+}
+
+// ── 全量重新采集 ──────────────────────────────
+
+var recollectPollTimer = null;
+
+function startRecollect() {
+  if (!confirm("确定要重新采集所有活跃账号的数据？\n\n此操作会依次采集每个账号的最新笔记和互动数据，\n当前绑定的账号越多，耗时越长。")) return;
+
+  var btn = document.querySelector('button[onclick*="startRecollect"]');
+  var origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 启动中...";
+
+  var delay = document.getElementById("account-collect-delay").value;
+  fetch("/api/accounts/recollect-all?delay=" + delay, { method: "POST" })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      btn.disabled = false;
+      btn.textContent = origText;
+      if (d.status === "already_running") {
+        alert("已有重新采集任务正在运行 (任务 #" + d.task_id + ")");
+      }
+      document.getElementById("recollect-status").classList.remove("hidden");
+      document.getElementById("recollect-cancel-btn").classList.remove("hidden");
+      pollRecollectProgress();
+    })
+    .catch(function(e) {
+      btn.disabled = false;
+      btn.textContent = origText;
+      alert("启动失败: " + e.message);
+    });
+}
+
+function pollRecollectProgress() {
+  fetch("/api/accounts/recollect-progress")
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      var bar = document.getElementById("recollect-progress-bar");
+      var pctEl = document.getElementById("recollect-percent");
+      var countEl = document.getElementById("recollect-count");
+      var successEl = document.getElementById("recollect-success");
+      var failEl = document.getElementById("recollect-fail");
+      var nameEl = document.getElementById("recollect-account-name");
+      var cancelBtn = document.getElementById("recollect-cancel-btn");
+
+      if (d.status === "none") {
+        document.getElementById("recollect-status").classList.add("hidden");
+        return;
+      }
+
+      var total = d.total_count || 1;
+      var done = d.current_index || 0;
+      var pct = Math.min(Math.round(done / total * 100), 100);
+
+      bar.style.width = pct + "%";
+      pctEl.textContent = pct + "%";
+      countEl.textContent = done + "/" + total;
+      successEl.textContent = d.success_count || 0;
+      failEl.textContent = d.fail_count || 0;
+
+      if (d.status === "running" && d.current_index > 0) {
+        nameEl.textContent = "正在采集第 " + d.current_index + " 个账号...";
+        cancelBtn.classList.remove("hidden");
+      }
+
+      if (d.status === "completed" || d.status === "cancelled") {
+        nameEl.textContent = d.status === "completed" ? "✅ 全部采集完成" : "⏹ 已取消";
+        cancelBtn.classList.add("hidden");
+        if (recollectPollTimer) {
+          clearInterval(recollectPollTimer);
+          recollectPollTimer = null;
+        }
+        loadAccounts();
+        setTimeout(function() {
+          document.getElementById("recollect-status").classList.add("hidden");
+        }, 3000);
+        return;
+      }
+
+      if (recollectPollTimer) clearInterval(recollectPollTimer);
+      recollectPollTimer = setInterval(pollRecollectProgress, 2000);
+    });
+}
+
+function cancelRecollect() {
+  fetch("/api/accounts/recollect-progress")
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.task_id) {
+        fetch("/api/tasks/" + d.task_id + "/cancel", { method: "POST" })
+          .then(function() {
+            document.getElementById("recollect-account-name").textContent = "⏹ 正在取消...";
+          });
+      }
+    });
+}
+
+loadAccounts();
+</script>
+{% endblock %}
