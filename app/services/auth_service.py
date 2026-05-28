@@ -36,14 +36,48 @@ class AuthService:
         return session
 
     def start_playwright_login(self, session_id: int):
-        # 启动前先清理过期 session，避免临时文件堆积
+        """使用全局 Edge 窗口完成登录（不再新建浏览器）"""
         self.cleanup_expired_sessions()
-        thread = threading.Thread(
-            target=self._run_login_flow,
-            args=(session_id,),
-            daemon=True,
-        )
-        thread.start()
+        import app.config
+        app.config.ensure_global_browser()
+        from app.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            session = db.query(AuthSession).filter(AuthSession.id == session_id).first()
+            if not session:
+                return
+
+            page = app.config._global_page
+            context = app.config._global_context
+
+            # 导航到登录页
+            page.goto("https://www.xiaohongshu.com/login", wait_until="load", timeout=PAGE_TIMEOUT)
+            session.status = "scanning"
+            db.commit()
+
+            # 截 QR 码
+            qr_path = str(STATES_DIR / f"{session.token}_qr.png")
+            page.screenshot(path=qr_path)
+            session.qr_image_path = qr_path
+            session.status = "waiting_scan"
+            db.commit()
+
+            # 等待用户扫码（检测 URL 离开登录页）
+            import time
+            for _ in range(LOGIN_TIMEOUT // QR_POLL_INTERVAL):
+                time.sleep(QR_POLL_INTERVAL)
+                current_url = page.url.lower()
+                if "login" not in current_url:
+                    # 登录成功 — on_login_success 不传 browser
+                    self._on_login_success(None, page, context, session, db)
+                    return
+
+            session.status = "failed"
+            session.error_msg = "扫码超时"
+            db.commit()
+        finally:
+            db.close()
 
     # ── 主流程 ──────────────────────────────────────
 
@@ -82,12 +116,14 @@ class AuthService:
             browser = None
             logged_in = False
             try:
+                _CHROME_ARGS_CLEAN = [a for a in _CHROME_ARGS if a != "--headless=new"]
+                browser = pw.chromium.launch(
+                    channel="msedge",
+                    headless=False,
+                    args=_CHROME_ARGS_CLEAN,
+                )
                 chosen_viewport = random.choice(_VIEWPORT_POOL)
                 chosen_ua = random.choice(_USER_AGENT_POOL)
-                browser = pw.chromium.launch(
-                    headless=True,
-                    args=_CHROME_ARGS,
-                )
                 context = browser.new_context(
                     viewport=chosen_viewport,
                     locale=LOCALE,
@@ -168,14 +204,18 @@ class AuthService:
                 logged_in = self._poll_login_playwright(page, qr_path)
 
                 if logged_in:
-                    self._on_login_success(page, context, session, db)
+                    self._on_login_success(browser, page, context, session, db)
             finally:
-                if browser:
-                    try:
-                        browser.close()
-                    except Exception:
-                        pass
-                _pw_ctx.__exit__(None, None, None)
+                from xhs_client import has_shared_browser
+                if has_shared_browser():
+                    logger.info("共享浏览器已缓存，保持打开供采集复用")
+                else:
+                    if browser:
+                        try:
+                            browser.close()
+                        except Exception:
+                            pass
+                    _pw_ctx.__exit__(None, None, None)
 
             if not logged_in:
                 session.status = "failed"
@@ -227,6 +267,12 @@ class AuthService:
 
                 # 检查页面内容中的登录态标记
                 body_text = page.inner_text("body")
+                # 检测验证码弹窗
+                if any(kw in body_text for kw in ("请完成安全验证", "拖动滑块", "请点击下方按钮", "安全验证", "拼图验证")):
+                    logger.warning("检测到验证码弹窗，请在浏览器窗口中手动完成")
+                    # 重置超时计时器，给用户更多时间处理验证码
+                    start = time.time()
+                    continue
                 for keyword in ("创作中心", "发布"):
                     if keyword in body_text:
                         logger.info("Playwright 检测到登录态关键词: %s", keyword)
@@ -245,7 +291,7 @@ class AuthService:
 
     # ── 登录成功后的处理 ────────────────────────────
 
-    def _on_login_success(self, page, context, session, db):
+    def _on_login_success(self, browser, page, context, session, db):
         """登录成功后：保存 state、提取账号信息、入库"""
         # 保存登录态
         state_filename = f"{session.token}_state.json"
@@ -268,6 +314,10 @@ class AuthService:
         session.account_id = account.id
         session.status = "success"
         db.commit()
+
+        # 缓存浏览器实例供采集复用（避免重启浏览器导致 Cookie 丢失）
+        from xhs_client import set_shared_browser
+        set_shared_browser(browser, context, page)
 
         # 非 bind 模式才触发采集 + 分析
         if session.is_bind != "1":

@@ -61,3 +61,12 @@ except ImportError:
     # [DEPRECATED] 正文提取已关闭（fetch_content=False），此参数不再生效。保留定义避免引用报错。
     MAX_CONTENT_NOTES = 15
     API_BACKFILL_DELAY = 4.0
+
+# 滚动加载
+MAX_SCROLL_ATTEMPTS = 5           # 最大滚动次数
+SCROLL_PAUSE = 3.0                # 滚动后等待（秒）
+
+# 采集模式 — True=无头静默，False=可见窗口（验证码时可手动处理）
+COLLECT_HEADLESS = False
+
+

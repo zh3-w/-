@@ -8,6 +8,29 @@ from playwright.sync_api import sync_playwright
 import config
 from app.stealth import _STEALTH_JS_V2, _VIEWPORT_POOL, _USER_AGENT_POOL, _CHROME_ARGS
 
+# 共享浏览器实例缓存（登录后复用，避免 Cookie 迁移失败）
+_shared_browser = None
+_shared_page = None
+_shared_context = None
+
+def get_shared_browser():
+    return _shared_browser
+
+def get_shared_page():
+    return _shared_page
+
+def get_shared_context():
+    return _shared_context
+
+def set_shared_browser(browser, context, page):
+    global _shared_browser, _shared_page, _shared_context
+    _shared_browser = browser
+    _shared_page = page
+    _shared_context = context
+
+def has_shared_browser():
+    return _shared_browser is not None
+
 
 class XiaoHongShuClient:
     """浏览器客户端，管理 Playwright 实例、登录态、token 获取"""
@@ -23,15 +46,24 @@ class XiaoHongShuClient:
     # ── 生命周期 ──────────────────────────────────
 
     def start(self):
-        """启动浏览器并创建页面（随机指纹 + 增强反检测）"""
-        # 随机选取 viewport 和 UA
+        """启动浏览器（CDP 模式连接系统 Chrome，或 launch Chromium）"""
+        logger = logging.getLogger("xhs_client")
+
+        self._playwright = sync_playwright().__enter__()
+
+        # 直接启动系统 Edge（channel 模式，非 CDP）
+        if not self.headless:
+            _CHROME_ARGS_CLEAN = [a for a in _CHROME_ARGS if a != "--headless=new"]
+        else:
+            _CHROME_ARGS_CLEAN = _CHROME_ARGS
+
         chosen_viewport = random.choice(_VIEWPORT_POOL)
         chosen_ua = random.choice(_USER_AGENT_POOL)
 
-        self._playwright = sync_playwright().__enter__()
         self._browser = self._playwright.chromium.launch(
+            channel="msedge",
             headless=self.headless,
-            args=_CHROME_ARGS,
+            args=_CHROME_ARGS_CLEAN,
         )
 
         # 尝试加载已保存的登录态
@@ -57,7 +89,6 @@ class XiaoHongShuClient:
                 permissions=["geolocation", "notifications"],
             )
 
-        logger = logging.getLogger("xhs_client")
         logger.info("浏览器启动: viewport=%dx%d, UA=Chrome/…%s",
                     chosen_viewport["width"], chosen_viewport["height"],
                     chosen_ua.split("Chrome/")[1].split(" ")[0] if "Chrome/" in chosen_ua else "?")

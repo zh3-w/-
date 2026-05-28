@@ -31,17 +31,19 @@ class BatchRunner:
         print(f"批量采集: {len(user_ids)} 个用户")
         print(f"{'=' * 50}\n")
 
-        self.client = XiaoHongShuClient(
-            headless=self.headless,
-            storage_state=self.storage_state,
-        ).start()
-
-        if not self.client.ensure_login():
-            print("[ERROR] 登录失败，终止批量任务")
-            self.client.close()
+        # 连接全局 Edge（方案 B — 需预先启动 CDP 端口）
+        from playwright.sync_api import sync_playwright
+        _pw_batch = sync_playwright().__enter__()
+        try:
+            _browser_batch = _pw_batch.chromium.connect_over_cdp("http://127.0.0.1:9222")
+            _ctx_batch = _browser_batch.contexts[0] if _browser_batch.contexts else _browser_batch.new_context()
+            _page_batch = _ctx_batch.pages[0] if _ctx_batch.pages else _ctx_batch.new_page()
+        except Exception as e:
+            print(f"[ERROR] 无法连接 Edge CDP: {e}。请先运行 start_chrome_cdp.bat")
             return
 
-        extractor = ProfileExtractor(self.client)
+        extractor = ProfileExtractor()
+        extractor.set_page(_page_batch)
         total = len(user_ids)
 
         for idx, uid in enumerate(user_ids, 1):

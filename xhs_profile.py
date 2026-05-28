@@ -116,6 +116,7 @@ class NoteItem:
     collected_at: str = ""  # "2024-01-01" 格式，仅 SSR 模式有
     author: str = ""
     avatar: str = ""
+    is_pinned: bool = False
 
 
 @dataclass
@@ -150,13 +151,44 @@ class ProfileExtractor:
         """设置当前浏览器页面对象"""
         self.page = page
 
+    @staticmethod
+    def check_captcha() -> bool:
+        """检测当前页面是否弹出验证码（通过剪贴板）"""
+        try:
+            from app.services.human_input import read_page_text
+            body = read_page_text()
+            captcha_kw = ("请完成安全验证", "拖动滑块", "请点击下方按钮",
+                          "安全验证", "拼图验证", "请完成下方验证")
+            return any(kw in body for kw in captcha_kw)
+        except Exception:
+            return False
+
     def _load(self, user_id: str) -> None:
-        """已登录状态打开主页"""
+        from app.services.human_input import navigate, wait_loaded, read_page_text, page_blocked
+
         url = f"https://www.xiaohongshu.com/user/profile/{user_id}"
-        logger.info("打开主页: %s", url)
-        self.page.goto(url, wait_until="domcontentloaded", timeout=config.PAGE_TIMEOUT)
-        # 等额外渲染
-        time.sleep(5)
+        logger.info("导航到: %s", url)
+
+        # 键盘导航到首页建立会话
+        navigate("https://www.xiaohongshu.com")
+        wait_loaded()
+
+        # 键盘模拟跳达人主页
+        navigate(url)
+        wait_loaded()
+
+        body = read_page_text()
+        if page_blocked(body):
+            logger.warning("页面被拦截，2秒后重试")
+            time.sleep(2)
+            navigate(url)
+            wait_loaded()
+            body = read_page_text()
+            if page_blocked(body):
+                raise RuntimeError(
+                    "页面被 Cloudflare/CDN 拦截。"
+                    "请手动在 Edge 中打开该达人主页后重试"
+                )
 
     def _extract_xsec_from_page_state(self) -> None:
         """从页面 __INITIAL_STATE__ 中提取所有笔记的 xsec_token"""
@@ -194,101 +226,122 @@ class ProfileExtractor:
 
     def _parse_profile(self, data: ProfileData, lines: list[str]) -> None:
         """从文本行解析个人资料"""
-        nickname = ""
-        for line in lines:
-            if line.startswith("昵称："):
-                nickname = line.replace("昵称：", "").strip()
-                data.nickname = nickname
-            elif line.startswith("小红书号："):
-                data.user_id = line.replace("小红书号：", "").strip()
-            elif line.startswith("简介："):
-                data.desc = line.replace("简介：", "").strip()
-            elif "关注" in line and "粉丝" in line:
-                parts = line.replace(",", "").split()
-                for i, p in enumerate(parts):
-                    if p == "关注" and i > 0:
-                        try:
-                            data.following = int(parts[i - 1])
-                        except ValueError:
-                            pass
-                    elif p == "粉丝" and i > 0:
-                        try:
-                            data.followers = int(parts[i - 1])
-                        except ValueError:
-                            pass
-                    elif "笔记" in p and i > 0:
-                        try:
-                            data.notes_count = int(parts[i - 1])
-                        except ValueError:
-                            pass
-            elif "IP" in line and "：" in line:
-                data.ip_location = line.split("：")[-1].strip()
+        # 需要跳过的系统行
+        NAV_LINES = {"创作中心", "业务合作", "发现", "直播", "发布", "通知", "我", "更多"}
+        SKIP_WORDS = NAV_LINES | {"关注", "粉丝", "获赞与收藏", "笔记", "收藏", "赞"}
 
-        # 如果没有说明书提取 IP
-        if not data.ip_location:
-            for line in lines:
-                m = re.search(r'IP\s*[：:]\s*(\S+)', line)
+        content_lines = []
+        for line in lines:
+            # 跳过纯数字行、页脚、已知系统词
+            if (_is_footer(line) or line in SKIP_WORDS
+                    or line.replace(",", "").replace(".", "").isdigit()
+                    or re.match(r"^[\d.]+[万亿]$", line)
+                    or re.match(r"^\d+\+$", line)
+                    or re.match(r"^\d+篇$", line)):
+                continue
+            # 跳过"小红书号：xxx"和"IP属地：xxx"行（单独处理）
+            if line.startswith("小红书号") or line.startswith("IP属地"):
+                continue
+            content_lines.append(line)
+
+        # 昵称：第一条有效行
+        bio_buf = []
+        if content_lines:
+            data.nickname = content_lines[0]
+            bio_buf = content_lines[1:]
+
+        # 简介：昵称之后的所有行
+        for b in bio_buf:
+            data.desc = (data.desc + " / " + b) if data.desc else b
+
+        # 数字字段：关注/粉丝/获赞与收藏
+        for i, line in enumerate(lines):
+            if i + 1 >= len(lines):
+                continue
+            nxt = lines[i + 1]
+            v = _to_int(line)
+            if v > 0:
+                if nxt == "关注":
+                    data.following = v
+                elif nxt == "粉丝":
+                    data.followers = v
+                elif nxt == "获赞与收藏":
+                    data.likes_received = v
+
+        # 小红书号和 IP 属地
+        for line in lines:
+            if line.startswith("小红书号"):
+                data.user_id = line.replace("小红书号", "").replace("：", "").replace(":", "").strip()
+            elif line.startswith("IP属地"):
+                data.ip_location = line.replace("IP属地", "").replace("：", "").replace(":", "").strip()
+            elif "IP" in line and ("：" in line or ":" in line):
+                m = re.search(r'IP\s*[属地]*\s*[：:]\s*(\S+)', line)
                 if m:
                     data.ip_location = m.group(1)
 
-        # 性别推断
-        if not data.gender:
-            gender_hints = {
-                "男": "male", "先生": "male", "boy": "male",
-                "女": "female", "女士": "female", "girl": "female",
-            }
-            bio_text = (data.desc or "") + " " + (nickname or "")
-            for zh, en in gender_hints.items():
-                if zh in bio_text:
-                    data.gender = en
-                    break
+        # 城市提取
+        data.city = _extract_city_from_bio(bio_buf, data.ip_location)
 
     def _parse_notes(self, lines: list[str], tab_name: str = "笔记") -> list[NoteItem]:
-        """从文本行解析笔记列表（仅限主页"笔记"Tab 的内容）"""
+        """从文本行解析笔记列表（仅限主页指定 Tab 的内容）"""
+        NAV_LINES = {"创作中心", "业务合作", "发现", "直播", "发布", "通知", "我", "更多"}
+        SECTION_TABS = {"笔记", "收藏", "点赞", "专辑", "文件"}
+        SKIP_LINES = NAV_LINES | SECTION_TABS | {
+            "活动", "关注", "粉丝", "获赞与收藏", "置顶", "仅自己可见", "赞",
+            "推荐", "穿搭", "美食", "彩妆", "影视", "职场", "情感", "家居",
+            "游戏", "旅行", "健身",
+        }
+        NOISE_TITLE_PATTERNS = {
+            "你还没有", "还没有任何", "暂无", "加载中", "没有更多",
+            "收藏", "点赞", "笔记", "发现", "全部", "内容哦",
+        }
+
+        # 找到对应 tab 的起始行
+        feed_start = None
+        for i, line in enumerate(lines):
+            if line == tab_name and i > 2:
+                feed_start = i + 1
+                break
+        if feed_start is None:
+            return []
+
+        # 截取 feed 区域（到 footer 前）
+        feed = []
+        for line in lines[feed_start:]:
+            if _is_footer(line):
+                break
+            feed.append(line)
+
         notes = []
-        current = None
-        in_target_tab = False
-
-        for line in lines:
-            if line.startswith("#") and tab_name in line:
-                in_target_tab = True
+        i = 0
+        while i < len(feed):
+            line = feed[i]
+            # 跳过噪音行
+            if (line in SKIP_LINES or _is_footer(line)
+                    or line.replace(",", "").replace(".", "").isdigit()
+                    or line.startswith("http") or "：" in line
+                    or len(line) > 120 or len(line) < 2
+                    or any(p in line for p in NOISE_TITLE_PATTERNS)):
+                i += 1
                 continue
-            if line.startswith("#") and "收藏" in line:
-                in_target_tab = False
-                continue
-            if not in_target_tab:
-                continue
 
-            if line.startswith("标题：") or (current and line.startswith("标题")):
-                # 新笔记
-                if current:
-                    notes.append(current)
-                title = line.replace("标题：", "").replace("标题", "").strip()
-                current = NoteItem(title=title)
+            # 当前行是笔记标题
+            nx = feed[i + 1] if i + 1 < len(feed) else ""
+            author = ""
+            if nx and nx not in SKIP_LINES and not _is_footer(nx) \
+                    and len(nx) >= 2 and len(nx) <= 60 \
+                    and not nx.replace(",", "").replace(".", "").isdigit() \
+                    and not any(p in nx for p in NOISE_TITLE_PATTERNS) \
+                    and not nx.startswith("http") and "：" not in nx:
+                author = nx
+                i += 1
 
-            elif current:
-                if line.startswith("点赞"):
-                    try:
-                        current.likes = int(re.sub(r'\D', '', line))
-                    except ValueError:
-                        pass
-                elif "评论" in line:
-                    try:
-                        current.comments_count = int(re.sub(r'\D', '', line))
-                    except ValueError:
-                        pass
-                elif "收藏" in line:
-                    try:
-                        current.collections_count = int(re.sub(r'\D', '', line))
-                    except ValueError:
-                        pass
-                elif line.startswith("描述："):
-                    current.desc = line.replace("描述：", "").strip()
-                elif "http" in line or "xhslink" in line:
-                    current.note_url = line.strip()
+            note = NoteItem(title=line, author=author)
+            if i > 0 and feed[i - 1] == "置顶":
+                note.is_pinned = True
+            notes.append(note)
+            i += 1
 
-        if current:
-            notes.append(current)
         return notes
 
     def _attach_note_urls(self, notes: list[NoteItem]) -> None:
@@ -391,10 +444,17 @@ class ProfileExtractor:
         uid = id(notes)
 
         for i in range(max_scroll):
-            self.page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            time.sleep(scroll_pause)
+            from app.services.human_input import scroll, random_delay as hr_delay, read_page_text
+            scroll()
+            hr_delay(3.0)
 
-            body = self.page.inner_text("body")
+            body = read_page_text()
+            if ProfileExtractor.check_captcha():
+                logger.warning("滚动时出现验证码，等待手动处理 (60秒)")
+                for _ in range(30):
+                    time.sleep(2)
+                    if not ProfileExtractor.check_captcha():
+                        break
             lines = [l.strip() for l in body.split("\n") if l.strip()]
             notes = self._parse_notes(lines, tab_name=tab_name)
             if len(notes) > prev_count:
@@ -670,7 +730,8 @@ class ProfileExtractor:
         self._load(user_id)
         # 从页面原始 HTML 提取 xsec_token（在 parse_notes 之前执行，供 _attach_note_urls 使用）
         self._extract_xsec_from_page_state()
-        body = self.page.inner_text("body")
+        from app.services.human_input import read_page_text
+        body = read_page_text()
         lines = [l.strip() for l in body.split("\n") if l.strip()]
 
         data = ProfileData(user_id=user_id, raw_text=body)

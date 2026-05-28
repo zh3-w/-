@@ -89,7 +89,8 @@ def cmd_profile(user_id: str, headless=True):
     if not client.ensure_login():
         client.close()
         return
-    extractor = ProfileExtractor(client)
+    extractor = ProfileExtractor()
+    extractor.set_page(client.page)
     try:
         data = extractor.extract_all(user_id)
         print_report(data)

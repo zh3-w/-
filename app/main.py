@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import TEMPLATES_DIR
 from app.database import init_db
+import app.config as cfg
 from app.routers import auth, accounts, collection, analysis, influencers, settings
 
 
@@ -32,6 +33,7 @@ def _render(name: str, **context) -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+
     # 应用启动时清理过期授权 session
     from app.services.auth_service import AuthService
     AuthService.cleanup_expired_sessions()

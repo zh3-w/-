@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.config import STATES_DIR, MAX_RETRIES, OBSCURA_PATH, NOTE_DELAY, MAX_CONTENT_NOTES, BATCH_ACCOUNT_DELAY_MIN, BATCH_ACCOUNT_DELAY_MAX
+from app.config import STATES_DIR, MAX_RETRIES, OBSCURA_PATH, NOTE_DELAY, MAX_CONTENT_NOTES, BATCH_ACCOUNT_DELAY_MIN, BATCH_ACCOUNT_DELAY_MAX, COLLECT_HEADLESS
 from app.models import Account, Collection, Influencer
 from app.services.collector_utils import _validate_collection_data, compute_max_likes
 
@@ -138,44 +138,32 @@ class DataCollector:
         return None
 
     def _do_collect(self, state_path: str | None, account: Account, note_delay: float | None = None) -> dict | None:
-        """执行采集 — Playwright 模式
-
-        Args:
-            note_delay: 每条笔记间的间隔秒数（默认使用 config.NOTE_DELAY）
-        """
+        """执行采集 — 使用全局 Edge 窗口（方案 B）"""
         if note_delay is None:
             note_delay = NOTE_DELAY
-        from xhs_client import XiaoHongShuClient
+
+        import app.config
+        app.config.ensure_global_browser()
         from xhs_profile import ProfileExtractor
 
-        if not state_path:
-            logger.error("无 state 文件: %s", account.nickname)
+        extractor = ProfileExtractor()
+        extractor.set_page(app.config._global_page)
+
+        # 构造最小 client 对象复用 _extract_own_xhs_id
+        class _PageClient:
+            def __init__(self, p):
+                self.page = p
+        target_id = account.xhs_id or self._extract_own_xhs_id(_PageClient(app.config._global_page))
+        if not target_id:
+            logger.error("无法获取小红书号: %s", account.nickname)
             return None
 
-        client = XiaoHongShuClient(headless=True, storage_state=state_path).start()
-        try:
-            try:
-                logged_in = client.ensure_login()
-            except Exception as e:
-                logger.error("登录态检查失败: %s", e)
-                return None
-
-            if not logged_in:
-                logger.warning("登录态已过期且扫码超时: %s", account.nickname)
-                raise LoginExpiredError(f"账号 {account.nickname} 登录态过期")
-
-            target_id = account.xhs_id or self._extract_own_xhs_id(client)
-            if not target_id:
-                logger.error("无法获取小红书号: %s", account.nickname)
-                return None
-
-            extractor = ProfileExtractor(client)
-            if "user/profile" in client.page.url:
-                extractor._loaded_user_id = target_id
-            data = extractor.extract_all(target_id, max_content_notes=MAX_CONTENT_NOTES, note_delay=note_delay)
-            return data
-        finally:
-            client.close()
+        if app.config._global_page is None:
+            raise RuntimeError("浏览器未连接。请先启动 Edge（CDP 端口 9222）并登录小红书")
+        if "user/profile" in (app.config._global_page.url or ""):
+            extractor._loaded_user_id = target_id
+        data = extractor.extract_all(target_id, max_content_notes=MAX_CONTENT_NOTES, note_delay=note_delay)
+        return data
 
     def _do_collect_obscura(self, account: Account) -> dict | None:
         """执行采集 — Obscura 轻量模式（只采集公开资料 + SSR token）"""

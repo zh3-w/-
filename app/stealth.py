@@ -90,7 +90,6 @@ _CHROME_ARGS = [
     "--disable-infobars",
     "--disable-dev-shm-usage",
     "--lang=zh-CN",
-    "--headless=new",
     "--fingerprinting-canvas-image-data-noise",
     "--force-color-profile=srgb",
     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",

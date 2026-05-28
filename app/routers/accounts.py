@@ -18,29 +18,23 @@ router = APIRouter()
 
 @router.get("/api/accounts/{account_id}/check-login")
 def check_account_login(account_id: int, db: Session = Depends(get_db)):
-    """检测指定账号的登录态（初始化浏览器 + 检测，不触发采集）
-
-    Returns:
-        {"logged_in": true/false, "error": "错误信息（可选）"}
-    """
+    """检测指定账号的登录态 — 使用全局 Edge 窗口"""
     account = db.query(Account).filter(Account.id == account_id).first()
     if not account:
         raise HTTPException(404, "账号不存在")
-    if not account.state_file:
-        return {"logged_in": False, "error": "无 state 文件"}
 
-    state_path = str(STATES_DIR / account.state_file)
-    from xhs_client import XiaoHongShuClient
-    client = XiaoHongShuClient(headless=True, storage_state=state_path).start()
+    import app.config
+    app.config.ensure_global_browser()
     try:
-        logged_in = client.ensure_login()
+        app.config._global_page.goto("https://www.xiaohongshu.com",
+                                     timeout=30000)
+        body = app.config._global_page.inner_text("body")
+        logged_in = "创作中心" in body
         logger.info("登录态检测 account=%s (%s): %s", account.nickname, account.xhs_id, logged_in)
         return {"logged_in": logged_in}
     except Exception as e:
         logger.warning("登录态检测异常 account=%s: %s", account.nickname, e)
         return {"logged_in": False, "error": str(e)}
-    finally:
-        client.close()
 
 
 @router.get("/api/accounts", response_model=list[AccountOut])

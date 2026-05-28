@@ -1,5 +1,6 @@
 """小红书授权分析系统 — 配置"""
 import os
+import threading
 from pathlib import Path
 
 # 路径
@@ -44,6 +45,60 @@ BATCH_ACCOUNT_DELAY_MIN = 120   # 账号间最小间隔（秒）= 2 分钟
 BATCH_ACCOUNT_DELAY_MAX = 300   # 账号间最大间隔（秒）= 5 分钟
 MAX_RETRIES = 1
 API_BACKFILL_DELAY = 4.0        # API 补充请求间隔（秒）
+
+# 滚动加载
+MAX_SCROLL_ATTEMPTS = 5           # 最大滚动次数
+SCROLL_PAUSE = 3.0                # 滚动后等待（秒）
+
+# 采集模式 — True=无头静默，False=可见窗口（验证码时可手动处理）
+COLLECT_HEADLESS = False
+
+# 全局浏览器实例（懒加载 — 首次调用时通过 CDP 连接系统 Edge）
+_global_browser = None
+_global_page = None
+_global_context = None
+_global_pw = None
+_global_connected = False
+
+
+_ensure_lock = threading.Lock()
+
+
+def ensure_global_browser():
+    """确保已连接到 Edge CDP，未连接时自动尝试一次（线程安全）"""
+    global _global_connected, _global_browser, _global_page, _global_context, _global_pw
+    with _ensure_lock:
+        if _global_connected and _global_page is not None:
+            # 验证 page 仍可用
+            try:
+                _global_page.url
+                return
+            except Exception:
+                _global_connected = False  # page 已失效，重新连接
+        from playwright.sync_api import sync_playwright
+        try:
+            _pw = sync_playwright().__enter__()
+            _global_browser = _pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
+            contexts = _global_browser.contexts
+            if contexts:
+                _global_context = contexts[0]
+                pages = _global_context.pages
+                _global_page = pages[0] if pages else _global_context.new_page()
+            else:
+                _global_context = _global_browser.new_context()
+                _global_page = _global_context.new_page()
+            _global_page.add_init_script("""
+                Object.defineProperty(navigator, 'webdriver', {get: () => false});
+            """)
+            _global_pw = _pw
+            _global_connected = True
+            import logging
+            logging.getLogger("xhs_profile").info("已连接到 Edge 浏览器")
+        except Exception as e:
+            raise RuntimeError(
+                f"无法连接 Edge CDP ({e})。请先运行: "
+                f'start "" "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --remote-debugging-port=9222'
+            )
 
 # 分析
 ANALYSIS_TOP_N = 20  # 关键词/标签 TOP N

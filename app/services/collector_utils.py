@@ -7,7 +7,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.config import STATES_DIR
+from app.config import STATES_DIR, COLLECT_HEADLESS
 from app.models import ManualCollection, Influencer
 # DataCollector 引用改为函数内懒加载，避免与 collector.py 循环导入
 
@@ -200,25 +200,19 @@ def do_manual_collect_standalone(
     from app.services.collector import DataCollector
     DataCollector._check_quota(state_account)
 
-    from xhs_client import XiaoHongShuClient
+    import app.config
+    app.config.ensure_global_browser()
     from xhs_profile import ProfileExtractor
 
-    client = XiaoHongShuClient(headless=True, storage_state=state_path).start()
-    try:
-        logged_in = client.ensure_login()
-        if not logged_in:
-            raise RuntimeError(f"账号 {state_account.nickname} 的登录态已过期")
-
-        extractor = ProfileExtractor(client)
-        if "user/profile" in client.page.url:
-            extractor._loaded_user_id = target_id
-        data = extractor.extract_all(
-            target_id, fetch_content=True
-        )
-        if not data:
-            raise RuntimeError("采集返回为空")
-    finally:
-        client.close()
+    extractor = ProfileExtractor()
+    extractor.set_page(app.config._global_page)
+    if app.config._global_page is None:
+        raise RuntimeError("浏览器未连接。请先启动 Edge（CDP 端口 9222）并登录小红书")
+    if "user/profile" in (app.config._global_page.url or ""):
+        extractor._loaded_user_id = target_id
+    data = extractor.extract_all(target_id)
+    if not data:
+        raise RuntimeError("采集返回为空")
 
     # 记录实际抓取的笔记详情数量（用于配额统计）
     content_fetched = data.get("content_fetched_count", 0) or 0
