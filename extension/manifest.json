@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "小红书数据采集助手",
+  "version": "1.0",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["https://www.xiaohongshu.com/*", "http://localhost:*/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.xiaohongshu.com/*"],
+      "js": ["content.js"]
+    }
+  ]
+}

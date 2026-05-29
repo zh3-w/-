@@ -148,8 +148,32 @@ class ProfileExtractor:
         self._xsec_tokens: dict = {}
 
     def set_page(self, page) -> None:
-        """设置当前浏览器页面对象"""
+        """设置当前浏览器页面对象（Playwright page 或 ChromeBridge）"""
         self.page = page
+
+    def _bridge_evaluate(self, js: str):
+        """通过 Chrome 扩展执行 JS（如果 page 是 ChromeBridge）"""
+        if hasattr(self.page, 'evaluate_js'):
+            return self.page.evaluate_js(js)
+        return self.page.evaluate(js)
+
+    def _bridge_inner_text(self):
+        """读取页面文本（优先剪贴板，回退 CDP inner_text）"""
+        if hasattr(self.page, 'get_page_text'):
+            return self.page.get_page_text()
+        try:
+            from app.services.human_input import read_page_text
+            return read_page_text()
+        except Exception:
+            pass
+        return self.page.inner_text("body")
+
+    def _bridge_goto(self, url: str):
+        """导航到 URL（优先剪贴板，回退 CDP goto）"""
+        if hasattr(self.page, 'navigate'):
+            self.page.navigate(url)
+        else:
+            self.page.goto(url, wait_until="domcontentloaded", timeout=config.PAGE_TIMEOUT)
 
     @staticmethod
     def check_captcha() -> bool:
@@ -164,31 +188,11 @@ class ProfileExtractor:
             return False
 
     def _load(self, user_id: str) -> None:
-        from app.services.human_input import navigate, wait_loaded, read_page_text, page_blocked
-
+        """通过扩展导航到达人主页"""
         url = f"https://www.xiaohongshu.com/user/profile/{user_id}"
         logger.info("导航到: %s", url)
-
-        # 键盘导航到首页建立会话
-        navigate("https://www.xiaohongshu.com")
-        wait_loaded()
-
-        # 键盘模拟跳达人主页
-        navigate(url)
-        wait_loaded()
-
-        body = read_page_text()
-        if page_blocked(body):
-            logger.warning("页面被拦截，2秒后重试")
-            time.sleep(2)
-            navigate(url)
-            wait_loaded()
-            body = read_page_text()
-            if page_blocked(body):
-                raise RuntimeError(
-                    "页面被 Cloudflare/CDN 拦截。"
-                    "请手动在 Edge 中打开该达人主页后重试"
-                )
+        self.page.goto(url)
+        time.sleep(5)
 
     def _extract_xsec_from_page_state(self) -> None:
         """从页面 __INITIAL_STATE__ 中提取所有笔记的 xsec_token"""
@@ -444,11 +448,9 @@ class ProfileExtractor:
         uid = id(notes)
 
         for i in range(max_scroll):
-            from app.services.human_input import scroll, random_delay as hr_delay, read_page_text
-            scroll()
-            hr_delay(3.0)
-
-            body = read_page_text()
+            self.page.evaluate("window.scrollBy(0, 600 + Math.random() * 400)")
+            time.sleep(3)
+            body = self.page.inner_text("body")
             if ProfileExtractor.check_captcha():
                 logger.warning("滚动时出现验证码，等待手动处理 (60秒)")
                 for _ in range(30):
@@ -730,8 +732,7 @@ class ProfileExtractor:
         self._load(user_id)
         # 从页面原始 HTML 提取 xsec_token（在 parse_notes 之前执行，供 _attach_note_urls 使用）
         self._extract_xsec_from_page_state()
-        from app.services.human_input import read_page_text
-        body = read_page_text()
+        body = self.page.inner_text("body")
         lines = [l.strip() for l in body.split("\n") if l.strip()]
 
         data = ProfileData(user_id=user_id, raw_text=body)

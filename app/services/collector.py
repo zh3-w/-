@@ -138,7 +138,7 @@ class DataCollector:
         return None
 
     def _do_collect(self, state_path: str | None, account: Account, note_delay: float | None = None) -> dict | None:
-        """执行采集 — 使用全局 Edge 窗口（方案 B）"""
+        """执行采集 — 使用全局 Edge 窗口（CDP 模式）"""
         if note_delay is None:
             note_delay = NOTE_DELAY
 
